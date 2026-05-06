@@ -1,0 +1,37 @@
+# Environment
+.env
+.env.local
+.env.production
+api/.env
+
+# Go
+api/uploads/
+api/*.exe
+
+# Node
+frontend/node_modules/
+frontend/.next/
+frontend/.env.local
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+embeddings/__pycache__/
+scraper/__pycache__/
+
+# Data files (too large)
+scraped_data/
+*.jsonl
+
+# Logs
+*.log
+
+# OS
+.DS_Store
+uploads/
+api/config/*.go
+.claude/
+.claude/
+api/config/
