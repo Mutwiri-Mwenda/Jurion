@@ -1,4 +1,3 @@
-cat > ~/Desktop/lsk/README.md << 'EOF'
 # Jurion
 
 Full-stack SaaS platform for Kenyan legal practice. Combines AI-powered case law research with end-to-end practice management — matters, clients, invoicing, document drafting, and a client-facing portal.
