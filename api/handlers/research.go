@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -159,9 +160,41 @@ func Chat(c *gin.Context) {
 
 	userID, _ := c.Get("user_id")
 
+	// Read plan-based AI config set by AIChatLimits middleware
+	model := c.GetString("ai_model")
+	if model == "" {
+		model = "gpt-4o-mini"
+	}
+	maxTokens := c.GetInt("ai_max_tokens")
+	if maxTokens == 0 {
+		maxTokens = 2000
+	}
+
 	// Generate session ID if not provided
 	sessionID := req.SessionID
 	if sessionID == "" {
+		// New session — check monthly session quota before proceeding
+		monthLimit := c.GetInt("ai_monthly_sessions_limit")
+		if monthLimit == 0 {
+			monthLimit = 10
+		}
+		now := time.Now().UTC()
+		monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+		var sessionCount int
+		database.DB.QueryRow(`
+			SELECT COUNT(DISTINCT session_id) FROM chat_messages
+			WHERE user_id = $1 AND created_at >= $2`,
+			userID, monthStart,
+		).Scan(&sessionCount)
+		if sessionCount >= monthLimit {
+			c.JSON(http.StatusTooManyRequests, gin.H{
+				"error":       "Monthly AI session limit reached for your plan",
+				"limit":       monthLimit,
+				"used":        sessionCount,
+				"upgrade_url": "/billing",
+			})
+			return
+		}
 		sessionID = uuid.New().String()
 	}
 
@@ -271,7 +304,7 @@ CONTEXT — Verified Kenyan Cases:
 	}
 
 	// Get AI answer
-	answer, tokens, err := helpers.GetChatCompletion(systemPrompt, history, req.Query)
+	answer, tokens, err := helpers.GetChatCompletion(systemPrompt, history, req.Query, model, maxTokens)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate response"})
 		return
@@ -386,10 +419,20 @@ func AnalyzeCase(c *gin.Context) {
 		return
 	}
 
+	model := c.GetString("ai_model")
+	if model == "" {
+		model = "gpt-4o-mini"
+	}
+	maxTokens := c.GetInt("ai_max_tokens")
+	if maxTokens == 0 {
+		maxTokens = 4000
+	}
+
 	answer, _, err := helpers.GetChatCompletion(
 		prompt+"\n\nCase: "+title,
 		[]helpers.ChatMessage{},
 		text,
+		model, maxTokens,
 	)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "AI call failed"})

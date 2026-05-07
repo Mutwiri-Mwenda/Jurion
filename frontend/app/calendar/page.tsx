@@ -1,6 +1,8 @@
 'use client'
 import { useState, useEffect } from 'react'
 import Sidebar from '@/components/Sidebar'
+import UpgradeModal from '@/components/UpgradeModal'
+import { useAuth } from '@/lib/auth'
 import api from '@/lib/api'
 
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December']
@@ -30,7 +32,19 @@ const TYPE_BADGE: Record<string, string> = {
 const inp = "bg-[#14141a] border border-white/8 rounded-xl px-4 py-2.5 text-sm text-[#e8e8ec] placeholder-white/20 outline-none focus:border-[#c9a84c]/40 transition-colors w-full"
 
 export default function CalendarPage() {
+  const { user } = useAuth()
   const today = new Date()
+
+  if (user && user.plan !== 'pro') {
+    return (
+      <div className="flex h-screen overflow-hidden bg-[#08080a]">
+        <Sidebar active="Calendar" />
+        <main className="flex-1 flex items-center justify-center">
+          <UpgradeModal onClose={() => {}} message="Court calendar & deadline tracking is a Pro feature." />
+        </main>
+      </div>
+    )
+  }
   const [year, setYear]     = useState(today.getFullYear())
   const [month, setMonth]   = useState(today.getMonth())
   const [events, setEvents] = useState<CalEvent[]>([])

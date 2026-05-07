@@ -25,19 +25,11 @@ function CallbackHandler() {
     localStorage.setItem('jurion_token', token)
     localStorage.setItem('jurion_user', JSON.stringify(user))
 
-    // Set cookie via Next.js API route so middleware can see it
-    fetch('/api/auth/set-cookie', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token })
-    }).then(() => {
-      setStatus('Done! Loading dashboard...')
-      window.location.href = '/dashboard'
-    }).catch(() => {
-      // Fallback — set directly and hope for the best
-      document.cookie = `jurion_token=${token}; path=/; max-age=${60*60*24}; SameSite=Lax`
-      window.location.href = '/dashboard'
-    })
+    // Set cookie synchronously so middleware sees it on the next navigation
+    document.cookie = `jurion_token=${token}; path=/; max-age=${60 * 60 * 24}; SameSite=Lax`
+
+    setStatus('Done! Loading dashboard...')
+    window.location.href = '/dashboard'
   }, [params])
 
   return (

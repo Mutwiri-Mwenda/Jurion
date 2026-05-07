@@ -177,7 +177,16 @@ func DraftDocument(c *gin.Context) {
 	userMessage := fmt.Sprintf("Document details:\n%s\n\nPlease draft the complete %s document.",
 		strings.Join(fieldParts, "\n"), tmpl.Name)
 
-	answer, _, err := helpers.GetChatCompletion(tmpl.Prompt, []helpers.ChatMessage{}, userMessage)
+	model := c.GetString("ai_model")
+	if model == "" {
+		model = "gpt-4o-mini"
+	}
+	maxTokens := c.GetInt("ai_max_tokens")
+	if maxTokens == 0 {
+		maxTokens = 4000
+	}
+
+	answer, _, err := helpers.GetChatCompletion(tmpl.Prompt, []helpers.ChatMessage{}, userMessage, model, maxTokens)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate document"})
 		return

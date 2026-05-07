@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"time"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/lsk/api/database"
@@ -109,6 +110,16 @@ func GoogleCallback(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate token"})
 		return
 	}
+
+	// Save session so auth middleware can validate it
+	tokenHash := helpers.HashToken(jwtToken)
+	database.DB.Exec(`
+		INSERT INTO sessions (user_id, token_hash, ip_address, user_agent, expires_at)
+		VALUES ($1, $2, $3, $4, $5)`,
+		userID, tokenHash, c.ClientIP(),
+		c.GetHeader("User-Agent"),
+		time.Now().Add(24*time.Hour),
+	)
 
 	// Redirect to frontend with token
 	frontendURL := os.Getenv("FRONTEND_URL")

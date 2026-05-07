@@ -58,9 +58,9 @@ func Register(c *gin.Context) {
 	if role == "" || (role != "advocate" && role != "student") {
 		role = "advocate"
 	}
-	plan := "advocate"
+	plan := "free"
 	if role == "student" {
-		plan = "student"
+		plan = "free"
 	}
 
 	// Insert user

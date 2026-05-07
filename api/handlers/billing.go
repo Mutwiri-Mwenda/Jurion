@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -45,22 +46,41 @@ func paystackRequest(method, path string, body interface{}) (map[string]interfac
 }
 
 type PlanLimits struct {
-	MaxMatters  int  `json:"max_matters"`
-	MaxClients  int  `json:"max_clients"`
-	MaxQueries  int  `json:"max_queries"`
-	HasCalendar bool `json:"has_calendar"`
-	HasPortal   bool `json:"has_portal"`
-	HasWorkflow bool `json:"has_workflow"`
+	MaxMatters        int    `json:"max_matters"`
+	MaxClients        int    `json:"max_clients"`
+	MaxQueries        int    `json:"max_queries"`
+	HasCalendar       bool   `json:"has_calendar"`
+	HasPortal         bool   `json:"has_portal"`
+	HasWorkflow       bool   `json:"has_workflow"`
+	AIModel           string `json:"ai_model"`
+	AIMaxTokens       int    `json:"ai_max_tokens"`
+	AIDailyMessages   int    `json:"ai_daily_messages"`
+	AIMonthlySessions int    `json:"ai_monthly_sessions"`
 }
 
 func getPlanLimits(planName string) PlanLimits {
 	switch planName {
 	case "starter":
-		return PlanLimits{MaxMatters: 10, MaxClients: 10, MaxQueries: -1, HasCalendar: false, HasPortal: false, HasWorkflow: false}
+		return PlanLimits{
+			MaxMatters: 10, MaxClients: 10, MaxQueries: -1,
+			HasCalendar: false, HasPortal: false, HasWorkflow: false,
+			AIModel: "gpt-4o-mini", AIMaxTokens: 6000,
+			AIDailyMessages: 20, AIMonthlySessions: 100,
+		}
 	case "pro":
-		return PlanLimits{MaxMatters: -1, MaxClients: -1, MaxQueries: -1, HasCalendar: true, HasPortal: true, HasWorkflow: true}
-	default:
-		return PlanLimits{MaxMatters: 1, MaxClients: 1, MaxQueries: 5, HasCalendar: false, HasPortal: false, HasWorkflow: false}
+		return PlanLimits{
+			MaxMatters: -1, MaxClients: -1, MaxQueries: -1,
+			HasCalendar: true, HasPortal: true, HasWorkflow: true,
+			AIModel: "gpt-4o", AIMaxTokens: 12000,
+			AIDailyMessages: 50, AIMonthlySessions: 250,
+		}
+	default: // free
+		return PlanLimits{
+			MaxMatters: 1, MaxClients: 1, MaxQueries: 4,
+			HasCalendar: false, HasPortal: false, HasWorkflow: false,
+			AIModel: "gpt-4o-mini", AIMaxTokens: 2000,
+			AIDailyMessages: 4, AIMonthlySessions: 10,
+		}
 	}
 }
 
@@ -217,6 +237,7 @@ func billingHandleChargeSuccess(data map[string]interface{}) {
 	}
 	userID, _   := metadata["user_id"].(string)
 	planName, _ := metadata["plan_name"].(string)
+	planName     = strings.ToLower(strings.TrimSpace(planName))
 	planID, _   := metadata["plan_id"].(string)
 	ref, _      := data["reference"].(string)
 	amount      := int(data["amount"].(float64))
@@ -242,12 +263,14 @@ func billingHandleChargeSuccess(data map[string]interface{}) {
 	`, subID, userID, planID, planName, periodEnd)
 
 	database.DB.Exec(`
-		INSERT INTO payments (user_id, paystack_ref, amount, currency, status, paid_at)
+		INSERT INTO billing_payments (user_id, paystack_ref, amount, currency, status, paid_at)
 		VALUES ($1, $2, $3, 'KES', 'success', NOW())
 		ON CONFLICT (paystack_ref) DO NOTHING
 	`, userID, ref, amount)
 
-	database.DB.Exec(`UPDATE users SET plan = $1 WHERE id = $2`, planName, userID)
+	if _, err := database.DB.Exec(`UPDATE users SET plan = $1 WHERE id = $2`, planName, userID); err != nil {
+		fmt.Printf("⚠️  webhook plan update error: %v\n", err)
+	}
 
 	fmt.Printf("✅ Payment success: user=%s plan=%s ref=%s\n", userID, planName, ref)
 }
@@ -266,6 +289,90 @@ func billingHandleDowngrade(data map[string]interface{}) {
 	database.DB.Exec(`UPDATE users SET plan = 'free' WHERE email = $1`, email)
 
 	fmt.Printf("⬇️  Downgraded to free: %s\n", email)
+}
+
+// GET /billing/verify?reference=REF
+// Called from the frontend after Paystack redirects back.
+// Verifies the payment with Paystack and immediately updates the user's plan —
+// needed because webhooks don't reach localhost in test/dev mode.
+func VerifyPayment(c *gin.Context) {
+	ref := c.Query("reference")
+	if ref == "" {
+		ref = c.Query("trxref") // Paystack sends both; accept either
+	}
+	if ref == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "reference is required"})
+		return
+	}
+
+	result, err := paystackRequest("GET", "/transaction/verify/"+ref, nil)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to contact Paystack"})
+		return
+	}
+	if result["status"] != true {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Paystack verification failed"})
+		return
+	}
+
+	data, ok := result["data"].(map[string]interface{})
+	if !ok || data["status"] != "success" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Payment was not successful"})
+		return
+	}
+
+	metadata, _ := data["metadata"].(map[string]interface{})
+	planName, _ := metadata["plan_name"].(string)
+	planName     = strings.ToLower(strings.TrimSpace(planName))
+	planID, _   := metadata["plan_id"].(string)
+	if planName == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Plan not found in payment metadata"})
+		return
+	}
+
+	amount := 0
+	if amt, ok := data["amount"].(float64); ok {
+		amount = int(amt)
+	}
+
+	// Use the authenticated user's ID — do not trust metadata user_id
+	userID := c.GetString("user_id")
+
+	periodEnd := time.Now().AddDate(0, 1, 0)
+	subID     := uuid.New().String()
+
+	if _, err := database.DB.Exec(`
+		INSERT INTO subscriptions
+			(id, user_id, plan_id, plan_name, status, amount, current_period_start, current_period_end)
+		VALUES ($1, $2, $3, $4, 'active', $5, NOW(), $6)
+		ON CONFLICT (user_id) DO UPDATE SET
+			plan_id              = EXCLUDED.plan_id,
+			plan_name            = EXCLUDED.plan_name,
+			status               = 'active',
+			current_period_start = NOW(),
+			current_period_end   = EXCLUDED.current_period_end,
+			updated_at           = NOW()`,
+		subID, userID, planID, planName, amount, periodEnd,
+	); err != nil {
+		fmt.Printf("⚠️  subscriptions upsert error: %v\n", err)
+	}
+
+	if _, err := database.DB.Exec(`UPDATE users SET plan = $1 WHERE id = $2`, planName, userID); err != nil {
+		fmt.Printf("⚠️  users plan update error: %v\n", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update plan: " + err.Error()})
+		return
+	}
+
+	database.DB.Exec(`
+		INSERT INTO billing_payments (user_id, paystack_ref, amount, currency, status, paid_at)
+		VALUES ($1, $2, $3, 'KES', 'success', NOW())
+		ON CONFLICT (paystack_ref) DO NOTHING`,
+		userID, ref, amount,
+	)
+
+	fmt.Printf("✅ Verified payment: user=%s plan=%s ref=%s\n", userID, planName, ref)
+
+	c.JSON(http.StatusOK, gin.H{"plan": planName, "message": "Plan upgraded successfully"})
 }
 
 // POST /billing/cancel

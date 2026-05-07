@@ -1,6 +1,8 @@
 'use client'
 import { useState } from 'react'
 import Sidebar from '@/components/Sidebar'
+import UpgradeModal from '@/components/UpgradeModal'
+import { useAuth } from '@/lib/auth'
 
 const WORKFLOW_TEMPLATES = [
   { id: '1', name: 'New Matter Onboarding', desc: 'Auto-send client welcome email, create folder structure, schedule initial meeting', triggers: 'On: New matter created', steps: 4, active: true, color: 'text-[#c9a84c] bg-[#c9a84c]/8 border-[#c9a84c]/15' },
@@ -27,6 +29,19 @@ const RUN_LOG = [
 ]
 
 export default function WorkflowsPage() {
+  const { user } = useAuth()
+
+  if (user && user.plan !== 'pro') {
+    return (
+      <div className="flex h-screen overflow-hidden bg-[#08080a]">
+        <Sidebar active="AI Workflows" />
+        <main className="flex-1 flex items-center justify-center">
+          <UpgradeModal onClose={() => {}} message="AI Workflow automation is a Pro feature." />
+        </main>
+      </div>
+    )
+  }
+
   const [tab, setTab]           = useState<'workflows'|'tools'|'log'>('workflows')
   const [showNew, setShowNew]   = useState(false)
   const [activeWorkflow, setActiveWorkflow] = useState<string | null>(null)

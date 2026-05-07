@@ -24,22 +24,26 @@ interface Subscription {
     has_calendar: boolean
     has_portal: boolean
     has_workflow: boolean
+    ai_model: string
+    ai_daily_messages: number
+    ai_monthly_sessions: number
   }
 }
 
 const PLAN_FEATURES: Record<string, string[]> = {
   free: [
-    '5 research queries per day',
-    '1 matter',
-    '1 client',
-    'Basic AI research',
+    '4 research queries per day',
+    '1 matter · 1 client',
+    'Basic AI research (gpt-4o-mini)',
+    'Tasks & notes',
   ],
   starter: [
     'Unlimited AI research',
-    'Up to 10 matters',
-    'Up to 10 clients',
-    'Invoice generation',
-    'M-Pesa & card payments',
+    'Up to 10 matters & clients',
+    'AI document drafting',
+    'Invoice & M-Pesa payments',
+    'gpt-4o-mini model',
+    '20 AI messages/day · 100 sessions/month',
   ],
   pro: [
     'Everything in Starter',
@@ -47,6 +51,8 @@ const PLAN_FEATURES: Record<string, string[]> = {
     'Court calendar & deadlines',
     'Client portal access',
     'Workflow automation',
+    'gpt-4o model — highest quality',
+    '50 AI messages/day · 250 sessions/month',
     'Priority support',
   ],
 }

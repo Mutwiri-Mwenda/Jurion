@@ -39,9 +39,9 @@ func Setup(r *gin.Engine) {
 	research.Use(middleware.RateLimit(60, time.Minute))
 	{
 		research.POST("/search", middleware.Audit("search", "judgments"), handlers.Search)
-		research.POST("/chat",   middleware.Audit("chat", "judgments"),   handlers.Chat)
+		research.POST("/chat",   middleware.AIChatLimits(), middleware.Audit("chat", "judgments"), handlers.Chat)
 		research.GET("/judgments/:id", middleware.Audit("read", "judgments"), handlers.GetJudgment)
-		research.POST("/analyze", handlers.AnalyzeCase)
+		research.POST("/analyze", middleware.AIConfig(), handlers.AnalyzeCase)
 		research.POST("/legislation/search", handlers.SearchLegislation)
 		research.GET("/sessions",               handlers.ListResearchSessions)
 		research.POST("/sessions",              handlers.SaveResearchSession)
@@ -134,7 +134,7 @@ func Setup(r *gin.Engine) {
 	drafting.Use(middleware.AuthRequired())
 	{
 		drafting.GET("/templates",  handlers.ListDocumentTemplates)
-		drafting.POST("/draft",     handlers.DraftDocument)
+		drafting.POST("/draft",     middleware.AIConfig(), handlers.DraftDocument)
 	}
 
 	// ── Financials ──────────────────────────────────────────
@@ -186,6 +186,7 @@ func Setup(r *gin.Engine) {
 		billing.Use(middleware.AuthRequired())
 		billing.GET("/plans",        handlers.GetPlans)
 		billing.GET("/subscription", handlers.GetSubscription)
+		billing.GET("/verify",       handlers.VerifyPayment)
 		billing.POST("/initialize",  handlers.InitializePayment)
 		billing.POST("/cancel",      handlers.CancelSubscription)
 	}

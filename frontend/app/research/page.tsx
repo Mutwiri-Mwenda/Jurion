@@ -2,6 +2,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Suspense } from 'react'
 import Sidebar from '@/components/Sidebar'
+import UpgradeModal from '@/components/UpgradeModal'
+import { useAuth } from '@/lib/auth'
 import api from '@/lib/api'
 
 interface Source {
@@ -19,7 +21,10 @@ interface Matter { id: string; title: string }
 
 const simColor = (s: number) => s > 0.6 ? 'text-emerald-400' : s > 0.4 ? 'text-yellow-400' : 'text-white/30'
 
+const FREE_DAILY_LIMIT = 4
+
 function ResearchPage() {
+  const { user } = useAuth()
   const [messages, setMessages]   = useState<Message[]>([])
   const [input, setInput]         = useState('')
   const [loading, setLoading]     = useState(false)
@@ -29,11 +34,16 @@ function ResearchPage() {
   const [selectedMatter, setSelectedMatter] = useState('')
   const [showHistory, setShowHistory] = useState(true)
   const [loadingSession, setLoadingSession] = useState(false)
+  const [showUpgrade, setShowUpgrade] = useState(false)
+  const [upgradeMessage, setUpgradeMessage] = useState<string | undefined>()
+  const [dailyUsed, setDailyUsed]   = useState(0)
   const bottomRef    = useRef<HTMLDivElement>(null)
   const highlightRef = useRef<HTMLDivElement>(null)
   const [viewer, setViewer]           = useState<{ judgment_id: string; title: string; chunk_index: number } | null>(null)
   const [chunks, setChunks]           = useState<{ index: number; text: string }[]>([])
   const [chunksLoading, setChunksLoading] = useState(false)
+
+  const isFree = !user?.plan || user.plan === 'free'
 
   useEffect(() => {
     if (!viewer) return
@@ -125,9 +135,23 @@ function ResearchPage() {
         content: res.data.answer || '',
         sources: res.data.sources,
       }])
+      if (isFree) setDailyUsed(d => d + 1)
       if (isFirst) await saveSession(sessionID, msg)
-    } catch {
-      setMessages(p => [...p.slice(0,-1), { role: 'assistant', content: 'Request failed. Please try again.' }])
+    } catch (err: any) {
+      setMessages(p => p.slice(0, -1))
+      if (err.response?.status === 429) {
+        const limitType = err.response.data?.error?.toLowerCase().includes('session')
+          ? 'monthly session'
+          : 'daily message'
+        setUpgradeMessage(
+          limitType === 'daily message'
+            ? `You've used all ${FREE_DAILY_LIMIT} free research queries today. Upgrade to keep going.`
+            : "You've reached your monthly session limit. Upgrade for more sessions."
+        )
+        setShowUpgrade(true)
+      } else {
+        setMessages(p => [...p, { role: 'assistant', content: 'Request failed. Please try again.' }])
+      }
     } finally { setLoading(false) }
   }
 
@@ -273,6 +297,25 @@ function ResearchPage() {
 
         {/* Input */}
         <div className="px-6 py-4 border-t border-white/5 flex-shrink-0">
+          {/* Daily query counter for free users */}
+          {isFree && (
+            <div className={`flex items-center justify-between mb-3 px-3 py-2 rounded-lg text-xs
+              ${dailyUsed >= FREE_DAILY_LIMIT
+                ? 'bg-red-500/10 border border-red-500/20 text-red-400'
+                : dailyUsed >= FREE_DAILY_LIMIT - 1
+                ? 'bg-yellow-500/10 border border-yellow-500/15 text-yellow-400'
+                : 'bg-white/3 border border-white/5 text-white/30'}`}>
+              <span>
+                {dailyUsed >= FREE_DAILY_LIMIT
+                  ? 'Daily limit reached — upgrade to continue'
+                  : `${FREE_DAILY_LIMIT - dailyUsed} of ${FREE_DAILY_LIMIT} free queries remaining today`}
+              </span>
+              <button onClick={() => { setUpgradeMessage(undefined); setShowUpgrade(true) }}
+                className="text-[#c9a84c] hover:text-[#e8c878] transition-colors ml-3 whitespace-nowrap">
+                Upgrade ↑
+              </button>
+            </div>
+          )}
           <div className="flex gap-3 items-end">
             <textarea
               value={input}
@@ -280,10 +323,11 @@ function ResearchPage() {
               onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() }}}
               placeholder="Ask about Kenyan case law, statutes, or constitutional principles..."
               rows={1}
-              className="flex-1 bg-[#14141a] border border-white/8 rounded-xl px-4 py-3 text-sm text-[#e8e8ec] placeholder-white/20 outline-none focus:border-[#c9a84c]/40 resize-none transition-colors"
+              disabled={isFree && dailyUsed >= FREE_DAILY_LIMIT}
+              className="flex-1 bg-[#14141a] border border-white/8 rounded-xl px-4 py-3 text-sm text-[#e8e8ec] placeholder-white/20 outline-none focus:border-[#c9a84c]/40 resize-none transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
               style={{minHeight: '44px', maxHeight: '120px'}}
             />
-            <button onClick={send} disabled={!input.trim() || loading}
+            <button onClick={send} disabled={!input.trim() || loading || (isFree && dailyUsed >= FREE_DAILY_LIMIT)}
               className="bg-[#c9a84c] text-[#08080a] px-5 py-3 rounded-xl text-sm font-bold hover:opacity-85 disabled:opacity-40 transition-opacity flex-shrink-0">
               {loading ? '...' : '→'}
             </button>
@@ -293,6 +337,13 @@ function ResearchPage() {
           </div>
         </div>
       </main>
+
+      {showUpgrade && (
+        <UpgradeModal
+          message={upgradeMessage}
+          onClose={() => setShowUpgrade(false)}
+        />
+      )}
 
       {/* Paragraph Viewer Panel */}
       {viewer && (

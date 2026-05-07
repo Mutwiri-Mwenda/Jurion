@@ -17,6 +17,7 @@ interface AuthContextType {
   login: (email: string, password: string) => Promise<void>
   logout: () => void
   loading: boolean
+  refreshUser: () => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextType>({} as AuthContextType)
@@ -41,7 +42,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (t && u) {
       setToken(t)
       setUser(JSON.parse(u))
-      setTokenCookie(t) // sync cookie for middleware
+      setTokenCookie(t)
+      // Silently refresh plan from DB — handles post-payment upgrades without re-login
+      api.get('/auth/me').then(res => {
+        const fresh: User = {
+          id:        res.data.id,
+          email:     res.data.email,
+          full_name: res.data.full_name,
+          role:      res.data.role,
+          plan:      res.data.plan,
+        }
+        localStorage.setItem('jurion_user', JSON.stringify(fresh))
+        setUser(fresh)
+      }).catch(() => {})
     }
     setLoading(false)
   }, [])
@@ -67,8 +80,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     router.push('/login')
   }
 
+  const refreshUser = async () => {
+    try {
+      const res = await api.get('/auth/me')
+      const fresh: User = {
+        id:        res.data.id,
+        email:     res.data.email,
+        full_name: res.data.full_name,
+        role:      res.data.role,
+        plan:      res.data.plan,
+      }
+      localStorage.setItem('jurion_user', JSON.stringify(fresh))
+      setUser(fresh)
+    } catch {}
+  }
+
   return (
-    <AuthContext.Provider value={{ user, token, login, logout, loading }}>
+    <AuthContext.Provider value={{ user, token, login, logout, loading, refreshUser }}>
       {children}
     </AuthContext.Provider>
   )

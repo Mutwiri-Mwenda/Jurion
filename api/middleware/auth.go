@@ -49,12 +49,26 @@ func AuthRequired() gin.HandlerFunc {
 			return
 		}
 
-		// Set user info in context for handlers to use
+		// Set user info in context for handlers to use.
+		// Plan is read from the DB so it reflects upgrades without requiring re-login.
 		c.Set("user_id", claims.UserID)
 		c.Set("email", claims.Email)
 		c.Set("role", claims.Role)
-		c.Set("plan", claims.Plan)
 		c.Set("firm_id", claims.FirmID)
+
+		var currentPlan string
+		if dbErr := database.DB.QueryRow(
+			"SELECT COALESCE(plan,'free') FROM users WHERE id = $1", claims.UserID,
+		).Scan(&currentPlan); dbErr == nil {
+			// Normalise legacy plan names that pre-date the free/starter/pro scheme
+			if currentPlan == "advocate" || currentPlan == "student" || currentPlan == "" {
+				currentPlan = "free"
+			}
+			c.Set("plan", currentPlan)
+		} else {
+			c.Set("plan", claims.Plan) // fallback to JWT claim
+		}
+
 		c.Next()
 	}
 }

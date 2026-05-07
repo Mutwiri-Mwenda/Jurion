@@ -3,15 +3,16 @@ import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { useAuth } from '@/lib/auth'
 import Sidebar from '@/components/Sidebar'
+import UpgradeModal from '@/components/UpgradeModal'
 import api from '@/lib/api'
 
 const QUICK = [
-  { label: 'New Matter',    href: '/matters',   icon: '⊟', desc: 'Open a client matter',       color: 'text-[#c9a84c]'   },
-  { label: 'AI Research',   href: '/research',  icon: '⌕', desc: 'Search Kenyan judgments',    color: 'text-[#c9a84c]'   },
-  { label: 'New Invoice',   href: '/invoices',  icon: '$', desc: 'Bill a client via M-Pesa',   color: 'text-emerald-400' },
-  { label: 'Add Client',    href: '/clients',   icon: '◎', desc: 'Register a new client',      color: 'text-blue-400'    },
-  { label: 'AI Workflows',  href: '/workflows', icon: '🤖', desc: 'Automate legal processes',  color: 'text-purple-400'  },
-  { label: 'Client Portal', href: '/portal',    icon: '🔗', desc: 'Manage client access',      color: 'text-indigo-400'  },
+  { label: 'New Matter',    href: '/matters',   icon: '⊟', desc: 'Open a client matter',       color: 'text-[#c9a84c]',   proOnly: false },
+  { label: 'AI Research',   href: '/research',  icon: '⌕', desc: 'Search Kenyan judgments',    color: 'text-[#c9a84c]',   proOnly: false },
+  { label: 'New Invoice',   href: '/invoices',  icon: '$', desc: 'Bill a client via M-Pesa',   color: 'text-emerald-400', proOnly: false },
+  { label: 'Add Client',    href: '/clients',   icon: '◎', desc: 'Register a new client',      color: 'text-blue-400',    proOnly: false },
+  { label: 'AI Workflows',  href: '/workflows', icon: '🤖', desc: 'Automate legal processes',  color: 'text-purple-400',  proOnly: true  },
+  { label: 'Client Portal', href: '/portal',    icon: '🔗', desc: 'Manage client access',      color: 'text-indigo-400',  proOnly: true  },
 ]
 
 const STATUS_STYLES: Record<string, string> = {
@@ -31,9 +32,26 @@ const EVENT_STYLES: Record<string, string> = {
 }
 
 export default function DashboardPage() {
-  const { user, loading: authLoading } = useAuth()
+  const { user, loading: authLoading, refreshUser } = useAuth()
+  const [upgradeMsg, setUpgradeMsg] = useState<string | null>(null)
   const hour = new Date().getHours()
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'
+
+  // After Paystack redirects back, verify the payment and refresh the plan.
+  // Paystack appends ?reference=REF&trxref=REF to the callback URL.
+  // We call /billing/verify which hits Paystack's API and updates users.plan in the DB,
+  // then refreshUser() pulls the new plan into localStorage / React context.
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const params  = new URLSearchParams(window.location.search)
+    const ref     = params.get('reference') || params.get('trxref')
+    if (!ref) return
+
+    api.get(`/billing/verify?reference=${ref}`)
+      .then(() => refreshUser())
+      .catch(console.error)
+      .finally(() => window.history.replaceState({}, '', '/dashboard'))
+  }, [])
 
   const [stats, setStats]           = useState<any>(null)
   const [recentMatters, setRecent]  = useState<any[]>([])
@@ -104,14 +122,27 @@ export default function DashboardPage() {
           <div>
             <div className="text-[10px] uppercase tracking-widest text-white/20 mb-3">Quick actions</div>
             <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
-              {QUICK.map(q => (
-                <Link key={q.label} href={q.href}
-                  className="bg-[#0f0f14] border border-white/5 rounded-xl p-4 hover:border-white/10 transition-all group">
-                  <div className={`text-base mb-2 ${q.color}`}>{q.icon}</div>
-                  <div className="text-sm text-[#e8e8ec] font-medium group-hover:text-white transition-colors">{q.label}</div>
-                  <div className="text-[10px] text-white/25 mt-0.5">{q.desc}</div>
-                </Link>
-              ))}
+              {QUICK.map(q => {
+                const plan = user?.plan ?? 'free'
+                const locked = q.proOnly && plan !== 'pro'
+                if (locked) return (
+                  <button key={q.label} onClick={() => setUpgradeMsg(`${q.label} is a Pro feature.`)}
+                    className="bg-[#0f0f14] border border-white/5 rounded-xl p-4 hover:border-white/10 transition-all group text-left relative">
+                    <div className={`text-base mb-2 ${q.color} opacity-40`}>{q.icon}</div>
+                    <div className="text-sm text-white/30 font-medium">{q.label}</div>
+                    <div className="text-[10px] text-white/15 mt-0.5">{q.desc}</div>
+                    <span className="absolute top-3 right-3 text-[8px] uppercase tracking-widest text-[#c9a84c]/60 border border-[#c9a84c]/20 px-1.5 py-0.5 rounded-full">Pro</span>
+                  </button>
+                )
+                return (
+                  <Link key={q.label} href={q.href}
+                    className="bg-[#0f0f14] border border-white/5 rounded-xl p-4 hover:border-white/10 transition-all group">
+                    <div className={`text-base mb-2 ${q.color}`}>{q.icon}</div>
+                    <div className="text-sm text-[#e8e8ec] font-medium group-hover:text-white transition-colors">{q.label}</div>
+                    <div className="text-[10px] text-white/25 mt-0.5">{q.desc}</div>
+                  </Link>
+                )
+              })}
             </div>
           </div>
 
@@ -188,6 +219,7 @@ export default function DashboardPage() {
           </div>
         </div>
       </main>
+      {upgradeMsg && <UpgradeModal onClose={() => setUpgradeMsg(null)} message={upgradeMsg} />}
     </div>
   )
 }

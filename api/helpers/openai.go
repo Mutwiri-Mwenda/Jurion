@@ -66,8 +66,16 @@ type ChatMessage struct {
 	Content string `json:"content"`
 }
 
-// GetChatCompletion sends messages to GPT-4o and returns the response
-func GetChatCompletion(systemPrompt string, history []ChatMessage, userMessage string) (string, int, error) {
+// GetChatCompletion sends messages to an OpenAI chat model and returns the response.
+// model and maxTokens are supplied by the caller from the plan-based AI config.
+func GetChatCompletion(systemPrompt string, history []ChatMessage, userMessage, model string, maxTokens int) (string, int, error) {
+	if model == "" {
+		model = "gpt-4o-mini"
+	}
+	if maxTokens <= 0 {
+		maxTokens = 2000
+	}
+
 	messages := []ChatMessage{
 		{Role: "system", Content: systemPrompt},
 	}
@@ -78,10 +86,10 @@ func GetChatCompletion(systemPrompt string, history []ChatMessage, userMessage s
 	})
 
 	payload := map[string]interface{}{
-		"model":       "gpt-4o",
+		"model":       model,
 		"messages":    messages,
-		"max_tokens":  2000,
-		"temperature": 0.1, // Low temperature = more precise, less creative
+		"max_tokens":  maxTokens,
+		"temperature": 0.1,
 	}
 	body, _ := json.Marshal(payload)
 
