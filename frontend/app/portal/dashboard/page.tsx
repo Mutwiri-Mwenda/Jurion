@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation'
 
 interface Matter  { id: string; title: string; matter_number: string; status: string; matter_type: string; description: string }
 interface Invoice { id: string; invoice_number: string; total_amount: number; amount_paid: number; status: string; due_date: string }
-interface Document { id: string; name: string; file_size: number; file_type: string; matter_title: string; uploaded_at: string }
+interface Document { id: string; name: string; file_size: number; file_type: string; matter_title: string; uploaded_at: string; source: string }
 interface Event   { id: string; title: string; event_date: string; event_type: string; court: string; matter_title: string }
 interface Message { id: string; sender: string; message: string; created_at: string }
 interface Me      { id: string; full_name: string; email: string }
@@ -31,8 +31,9 @@ export default function PortalDashboard() {
   const [docs, setDocs]       = useState<Document[]>([])
   const [events, setEvents]   = useState<Event[]>([])
   const [messages, setMessages] = useState<Message[]>([])
-  const [newMsg, setNewMsg]   = useState('')
-  const [sending, setSending] = useState(false)
+  const [newMsg, setNewMsg]       = useState('')
+  const [sending, setSending]     = useState(false)
+  const [uploading, setUploading] = useState(false)
   const msgRef = useRef<HTMLDivElement>(null)
 
   const getToken = () => localStorage.getItem('portal_token') || ''
@@ -75,6 +76,26 @@ export default function PortalDashboard() {
     localStorage.removeItem('portal_token')
     localStorage.removeItem('portal_client_id')
     router.push('/portal/login')
+  }
+
+  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setUploading(true)
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+      const res = await fetch(`${API}/portal/documents`, {
+        method: 'POST',
+        headers: { 'X-Portal-Token': getToken() },
+        body: formData,
+      })
+      if (res.ok) {
+        const updated = await portalFetch('/portal/documents')
+        setDocs(updated.documents || [])
+      }
+    } catch { /* ignore */ }
+    finally { setUploading(false); e.target.value = '' }
   }
 
   const totalBilled    = invoices.reduce((s, i) => s + i.total_amount, 0)
@@ -223,24 +244,43 @@ export default function PortalDashboard() {
         {/* DOCUMENTS */}
         {tab === 'documents' && (
           <div className="space-y-4">
-            <h2 className="font-serif font-light text-xl text-[#e8e8ec]">Documents</h2>
-            {docs.length === 0 ? <p className="text-white/25 text-sm">No documents shared yet.</p> :
+            <div className="flex items-center justify-between">
+              <h2 className="font-serif font-light text-xl text-[#e8e8ec]">Documents</h2>
+              <label className={`text-xs px-4 py-2 rounded-lg border border-[#c9a84c]/30 text-[#c9a84c] cursor-pointer hover:bg-[#c9a84c]/8 transition-all ${uploading ? 'opacity-50 pointer-events-none' : ''}`}>
+                {uploading ? 'Uploading…' : '+ Upload document'}
+                <input type="file" className="hidden" onChange={handleUpload} disabled={uploading} />
+              </label>
+            </div>
+
+            {docs.length === 0 ? (
+              <div className="border border-dashed border-white/10 rounded-2xl p-12 text-center">
+                <p className="text-white/20 text-sm">No documents yet</p>
+                <p className="text-white/15 text-xs mt-1">Your advocate will share documents here, and you can upload your own</p>
+              </div>
+            ) : (
               docs.map(d => (
                 <div key={d.id} className="bg-[#0f0f14] border border-white/5 rounded-2xl p-4 flex items-center gap-4">
                   <div className="text-2xl">📄</div>
                   <div className="flex-1 min-w-0">
-                    <div className="text-sm text-white/65 truncate">{d.name}</div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm text-white/65 truncate">{d.name}</span>
+                      {d.source === 'client' ? (
+                        <span className="text-[9px] bg-blue-400/10 text-blue-400 px-1.5 py-0.5 rounded flex-shrink-0">You uploaded</span>
+                      ) : (
+                        <span className="text-[9px] bg-[#c9a84c]/10 text-[#c9a84c] px-1.5 py-0.5 rounded flex-shrink-0">From advocate</span>
+                      )}
+                    </div>
                     <div className="text-[10px] text-white/25 mt-0.5">
                       {fileSize(d.file_size)} · {d.matter_title || 'General'} · {new Date(d.uploaded_at).toLocaleDateString('en-KE')}
                     </div>
                   </div>
-                  <a href={`${API}/documents/${d.id}/download`}
-                    className="text-xs px-3 py-1.5 rounded-lg border border-white/10 text-white/35 hover:text-white/60 transition-all">
+                  <a href={`${API}/portal/documents/${d.id}/download`}
+                    className="text-xs px-3 py-1.5 rounded-lg border border-white/10 text-white/35 hover:text-white/60 transition-all flex-shrink-0">
                     Download
                   </a>
                 </div>
               ))
-            }
+            )}
           </div>
         )}
 

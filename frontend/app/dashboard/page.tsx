@@ -53,10 +53,11 @@ export default function DashboardPage() {
       .finally(() => window.history.replaceState({}, '', '/dashboard'))
   }, [])
 
-  const [stats, setStats]           = useState<any>(null)
-  const [recentMatters, setRecent]  = useState<any[]>([])
-  const [upcomingEvents, setEvents] = useState<any[]>([])
-  const [loading, setLoading]       = useState(true)
+  const [stats, setStats]             = useState<any>(null)
+  const [recentMatters, setRecent]    = useState<any[]>([])
+  const [upcomingEvents, setEvents]   = useState<any[]>([])
+  const [revenueVisible, setRevenue]  = useState(true)
+  const [loading, setLoading]         = useState(true)
 
   useEffect(() => {
     if (authLoading) return
@@ -67,6 +68,7 @@ export default function DashboardPage() {
         setStats(res.data.stats)
         setRecent(res.data.recent_matters || [])
         setEvents(res.data.upcoming_events || [])
+        setRevenue(res.data.revenue_visible !== false)
       })
       .catch(console.error)
       .finally(() => { if (!cancelled) setLoading(false) })
@@ -75,12 +77,17 @@ export default function DashboardPage() {
 
   const fmt = (n: number) => n?.toLocaleString() ?? '0'
 
-  const STAT_CARDS = [
-    { label: 'Active matters',    value: loading ? '—' : String(stats?.active_matters ?? 0),                         icon: '⊟', color: 'text-[#c9a84c]',   bg: 'bg-[#c9a84c]/8',   border: 'border-[#c9a84c]/15'  },
-    { label: 'Total clients',     value: loading ? '—' : String(stats?.total_clients ?? 0),                          icon: '◎', color: 'text-blue-400',     bg: 'bg-blue-400/8',    border: 'border-blue-400/15'   },
-    { label: 'Outstanding',       value: loading ? '—' : `KES ${fmt(stats?.outstanding_amount)}`,                    icon: '₭', color: 'text-red-400',      bg: 'bg-red-400/8',     border: 'border-red-400/15'    },
-    { label: 'Collected',         value: loading ? '—' : `KES ${fmt(stats?.collected_amount)}`,                      icon: '$', color: 'text-emerald-400',  bg: 'bg-emerald-400/8', border: 'border-emerald-400/15'},
+  const BASE_STAT_CARDS = [
+    { label: 'Active matters', value: loading ? '—' : String(stats?.active_matters ?? 0), icon: '⊟', color: 'text-[#c9a84c]',  bg: 'bg-[#c9a84c]/8',   border: 'border-[#c9a84c]/15' },
+    { label: 'Total clients',  value: loading ? '—' : String(stats?.total_clients ?? 0),  icon: '◎', color: 'text-blue-400',    bg: 'bg-blue-400/8',    border: 'border-blue-400/15'  },
   ]
+
+  const FINANCIAL_STAT_CARDS = [
+    { label: 'Outstanding', value: loading ? '—' : `KES ${fmt(stats?.outstanding_amount)}`, icon: '₭', color: 'text-red-400',     bg: 'bg-red-400/8',     border: 'border-red-400/15'    },
+    { label: 'Collected',   value: loading ? '—' : `KES ${fmt(stats?.collected_amount)}`,   icon: '$', color: 'text-emerald-400', bg: 'bg-emerald-400/8', border: 'border-emerald-400/15'},
+  ]
+
+  const STAT_CARDS = revenueVisible ? [...BASE_STAT_CARDS, ...FINANCIAL_STAT_CARDS] : BASE_STAT_CARDS
 
   return (
     <div className="flex h-screen overflow-hidden bg-[#08080a]">
@@ -106,7 +113,7 @@ export default function DashboardPage() {
         <div className="px-8 py-8 max-w-5xl flex flex-col gap-8">
 
           {/* Stats */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className={`grid gap-3 ${revenueVisible ? 'grid-cols-2 md:grid-cols-4' : 'grid-cols-2'}`}>
             {STAT_CARDS.map(s => (
               <div key={s.label} className={`${s.bg} border ${s.border} rounded-2xl p-5`}>
                 <div className={`text-lg mb-3 ${s.color}`}>{s.icon}</div>

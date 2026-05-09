@@ -27,8 +27,8 @@ export default function ClientsPage() {
   const [saving, setSaving]     = useState(false)
   const [showPortal, setShowPortal] = useState(false)
   const [portalEmail, setPortalEmail] = useState('')
-  const [portalPassword, setPortalPassword] = useState('')
   const [portalSaving, setPortalSaving] = useState(false)
+  const [portalURL, setPortalURL] = useState('')
   const [portalMsg, setPortalMsg] = useState('')
   const [error, setError]       = useState('')
   const [newClient, setNewClient] = useState({
@@ -50,12 +50,15 @@ export default function ClientsPage() {
   )
 
   const inviteToPortal = async () => {
-    if (!selected || !portalEmail || !portalPassword) return
+    if (!selected || !portalEmail) return
     setPortalSaving(true); setPortalMsg('')
     try {
-      await api.post(`/clients/${selected}/invite`, { email: portalEmail, password: portalPassword })
-      setPortalMsg('Portal access granted! Share the login details with your client.')
-    } catch { setPortalMsg('Failed to grant access.') }
+      const res = await api.post(`/clients/${selected}/invite`, { email: portalEmail })
+      setPortalURL(res.data.invite_url)
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error
+      setPortalMsg(msg || 'Failed to generate invite link.')
+    }
     finally { setPortalSaving(false) }
   }
 
@@ -242,7 +245,7 @@ export default function ClientsPage() {
                   className="text-xs text-white/35 border border-white/8 px-4 py-2 rounded-lg hover:border-white/15 hover:text-white/55 transition-all">
                   Create invoice
                 </button>
-                <button onClick={() => { setShowPortal(true); setPortalEmail(selectedClient.email||''); setPortalPassword(''); setPortalMsg('') }}
+                <button onClick={() => { setShowPortal(true); setPortalEmail(selectedClient.email||''); setPortalURL(''); setPortalMsg('') }}
                   className="text-xs text-emerald-400 border border-emerald-400/20 px-4 py-2 rounded-lg hover:bg-emerald-400/8 transition-all">
                   {selectedClient.portal_access ? '✓ Portal active' : 'Invite to portal'}
                 </button>
@@ -256,45 +259,57 @@ export default function ClientsPage() {
       {showPortal && selectedClient && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 px-4">
           <div className="bg-[#0f0f14] border border-white/10 rounded-2xl p-8 w-full max-w-md">
-            <h2 className="font-serif font-light text-2xl text-[#e8e8ec] mb-2">Client Portal Access</h2>
-            <p className="text-white/30 text-sm mb-6">Set login credentials for <span className="text-white/55">{selectedClient.full_name}</span></p>
+            <h2 className="font-serif font-light text-2xl text-[#e8e8ec] mb-2">Invite to portal</h2>
+            <p className="text-white/30 text-sm mb-6">
+              Generate an invite link for <span className="text-white/55">{selectedClient.full_name}</span>
+            </p>
             <div className="flex flex-col gap-4">
-              <div>
-                <label className="text-[10px] uppercase tracking-widest text-white/30 mb-1.5 block">Portal Email</label>
-                <input type="email" value={portalEmail} onChange={e => setPortalEmail(e.target.value)}
-                  placeholder="client@email.com"
-                  className="w-full bg-[#14141a] border border-white/8 rounded-xl px-4 py-2.5 text-sm text-[#e8e8ec] placeholder-white/20 outline-none focus:border-[#c9a84c]/40 transition-colors" />
-              </div>
-              <div>
-                <label className="text-[10px] uppercase tracking-widest text-white/30 mb-1.5 block">Password</label>
-                <input type="text" value={portalPassword} onChange={e => setPortalPassword(e.target.value)}
-                  placeholder="Set a password for the client"
-                  className="w-full bg-[#14141a] border border-white/8 rounded-xl px-4 py-2.5 text-sm text-[#e8e8ec] placeholder-white/20 outline-none focus:border-[#c9a84c]/40 transition-colors" />
-              </div>
-              {portalMsg && (
-                <div className={`text-xs px-4 py-3 rounded-xl ${portalMsg.includes('granted') ? 'bg-emerald-400/10 text-emerald-400' : 'bg-red-400/10 text-red-400'}`}>
-                  {portalMsg}
-                </div>
+              {portalURL ? (
+                <>
+                  <p className="text-sm text-white/50">Share this link with your client:</p>
+                  <div className="flex items-start gap-2 p-3 bg-white/5 rounded-xl border border-white/10">
+                    <span className="flex-1 text-xs text-white/70 break-all font-mono leading-relaxed">{portalURL}</span>
+                    <button
+                      onClick={() => navigator.clipboard.writeText(portalURL)}
+                      className="text-[10px] text-[#c9a84c] border border-[#c9a84c]/30 px-2 py-1 rounded hover:bg-[#c9a84c]/10 flex-shrink-0 transition-all">
+                      Copy
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-white/25">Expires in 72 hours. The client sets their own password.</p>
+                  <div className="flex gap-3 mt-1">
+                    <button onClick={() => { setPortalURL(''); setPortalEmail('') }}
+                      className="flex-1 border border-white/8 text-white/35 py-2.5 rounded-xl text-sm hover:border-white/15 transition-all">
+                      New invite
+                    </button>
+                    <button onClick={() => { setShowPortal(false); setPortalURL(''); setPortalEmail('') }}
+                      className="flex-1 bg-[#c9a84c]/15 border border-[#c9a84c]/30 text-[#c9a84c] py-2.5 rounded-xl text-sm hover:bg-[#c9a84c]/25 transition-all">
+                      Done
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <label className="text-[10px] uppercase tracking-widest text-white/30 mb-1.5 block">Client email</label>
+                    <input type="email" value={portalEmail} onChange={e => setPortalEmail(e.target.value)}
+                      placeholder="client@email.com"
+                      className="w-full bg-[#14141a] border border-white/8 rounded-xl px-4 py-2.5 text-sm text-[#e8e8ec] placeholder-white/20 outline-none focus:border-[#c9a84c]/40 transition-colors" />
+                  </div>
+                  {portalMsg && (
+                    <p className="text-xs text-red-400">{portalMsg}</p>
+                  )}
+                  <div className="flex gap-3 mt-1">
+                    <button onClick={() => { setShowPortal(false); setPortalEmail(''); setPortalMsg('') }}
+                      className="flex-1 border border-white/8 text-white/35 py-2.5 rounded-xl text-sm hover:border-white/15 transition-all">
+                      Cancel
+                    </button>
+                    <button onClick={inviteToPortal} disabled={portalSaving || !portalEmail}
+                      className="flex-1 bg-emerald-500/80 text-white font-semibold py-2.5 rounded-xl text-sm hover:opacity-85 disabled:opacity-40 transition-opacity">
+                      {portalSaving ? 'Generating…' : 'Generate invite link'}
+                    </button>
+                  </div>
+                </>
               )}
-              {portalMsg.includes('granted') && (
-                <div className="bg-[#14141a] border border-white/8 rounded-xl px-4 py-3 text-xs text-white/40 space-y-1">
-                  <div>🔗 Portal URL: <span className="text-white/60">http://localhost:3000/portal/login</span></div>
-                  <div>📧 Email: <span className="text-white/60">{portalEmail}</span></div>
-                  <div>🔑 Password: <span className="text-white/60">{portalPassword}</span></div>
-                </div>
-              )}
-              <div className="flex gap-3 mt-1">
-                <button onClick={() => setShowPortal(false)}
-                  className="flex-1 border border-white/8 text-white/35 py-2.5 rounded-xl text-sm hover:border-white/15 transition-all">
-                  {portalMsg.includes('granted') ? 'Close' : 'Cancel'}
-                </button>
-                {!portalMsg.includes('granted') && (
-                  <button onClick={inviteToPortal} disabled={portalSaving || !portalEmail || !portalPassword}
-                    className="flex-1 bg-emerald-500 text-white font-semibold py-2.5 rounded-xl text-sm hover:opacity-85 disabled:opacity-40 transition-opacity">
-                    {portalSaving ? 'Granting...' : 'Grant Access'}
-                  </button>
-                )}
-              </div>
             </div>
           </div>
         </div>

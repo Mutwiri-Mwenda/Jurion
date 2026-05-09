@@ -14,17 +14,20 @@ const NAV = [
   { href: '/documents',       label: 'Documents',       icon: '📎', section: 'practice' },
   { href: '/calendar',        label: 'Calendar',        icon: '⊞', section: 'practice' },
   { href: '/invoices',        label: 'Invoices',        icon: '$', section: 'practice' },
-  { href: '/financials',      label: 'Financials',      icon: '₊', section: 'advanced' },
-  { href: '/portal',          label: 'Client Portal',   icon: '🔗', section: 'advanced' },
+  { href: '/financials',      label: 'Financials',      icon: '₊', section: 'advanced', permission: 'view_financials' as const },
+  { href: '/portal',          label: 'Client Portal',   icon: '🔗', section: 'advanced', permission: 'setup_client_portal' as const },
   { href: '/drafting',        label: 'AI Drafting',     icon: '✍', section: 'advanced' },
+  { href: '/knowledge',       label: 'Knowledge Base',  icon: '◈', section: 'advanced' },
   { href: '/tabular-review',  label: 'Tabular Review',  icon: '⊞', section: 'advanced' },
+  { href: '/intake',          label: 'Intake Forms',    icon: '◻', section: 'advanced' },
   { href: '/workflows',       label: 'Workflows',       icon: '🤖', section: 'advanced' },
-  { href: '/billing',         label: 'Billing',         icon: '💳', section: 'advanced' },
+  { href: '/settings/team',   label: 'Team',            icon: '👥', section: 'advanced', permission: 'manage_team' as const },
+  { href: '/billing',         label: 'Billing',         icon: '💳', section: 'advanced', permission: 'manage_billing' as const },
 ]
 
 // Modules locked by plan. Clicking a locked item opens the upgrade modal.
 const LOCKED: Record<string, Set<string>> = {
-  free:    new Set(['/calendar', '/financials', '/portal', '/drafting', '/tabular-review', '/workflows']),
+  free:    new Set(['/calendar', '/financials', '/portal', '/drafting', '/knowledge', '/tabular-review', '/workflows', '/settings/team']),
   starter: new Set(['/calendar', '/portal', '/workflows']),
   pro:     new Set(),
 }
@@ -34,16 +37,19 @@ const LOCK_REASONS: Record<string, string> = {
   '/portal':         'Client portal access is a Pro feature',
   '/workflows':      'Workflow automation is a Pro feature',
   '/drafting':       'AI document drafting is available on Starter and above',
+  '/knowledge':      'Firm Knowledge Base is available on Starter and above',
   '/tabular-review': 'Tabular Review is available on Starter and above',
   '/financials':     'Financial analytics is available on Starter and above',
+  '/settings/team':  'Team management is available on Starter and above — invite colleagues and assign roles',
 }
 
 export default function Sidebar({ active }: { active: string }) {
-  const { user, logout } = useAuth()
+  const { user, logout, can } = useAuth()
   const [showUpgrade, setShowUpgrade] = useState(false)
   const [upgradeMessage, setUpgradeMessage] = useState<string | undefined>()
 
-  const rawPlan = user?.plan ?? 'free'
+  // Firm members inherit their firm owner's plan for feature access
+  const rawPlan = (user?.firm_id && user?.firm_plan) ? user.firm_plan : (user?.plan ?? 'free')
   const plan = (rawPlan === 'advocate' || rawPlan === 'student') ? 'free' : rawPlan
   const locked = LOCKED[plan] ?? LOCKED['free']
 
@@ -74,6 +80,9 @@ export default function Sidebar({ active }: { active: string }) {
                   {label}
                 </div>
                 {items.map(item => {
+                  // Hide items the user's firm role doesn't allow
+                  if (item.permission && !can(item.permission)) return null
+
                   const isLocked  = locked.has(item.href)
                   const isActive  = active === item.label
 
@@ -114,11 +123,15 @@ export default function Sidebar({ active }: { active: string }) {
             </div>
             <div className="min-w-0">
               <div className="text-xs font-medium text-white/60 truncate">{user?.full_name}</div>
-              <div className="text-[10px] text-white/25 capitalize">{plan === 'free' ? 'Free' : plan} plan</div>
+              <div className="text-[10px] text-white/25 capitalize">
+                {typeof user?.firm_role === 'string'
+                  ? user.firm_role.replace('_', ' ')
+                  : plan === 'free' ? 'Free' : plan + ' plan'}
+              </div>
             </div>
           </div>
 
-          {plan === 'free' && (
+          {plan === 'free' && can('manage_billing') && (
             <button onClick={() => { setUpgradeMessage(undefined); setShowUpgrade(true) }}
               className="w-full mb-2 text-[10px] text-[#c9a84c] border border-[#c9a84c]/20 rounded-lg py-1.5 hover:bg-[#c9a84c]/8 transition-all">
               Upgrade plan ↑

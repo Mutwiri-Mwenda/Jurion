@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"database/sql"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -41,12 +42,17 @@ type InvoiceRow struct {
 	CreatedAt     time.Time      `json:"created_at"`
 }
 
-// ListInvoices returns all invoices for the logged-in user
+// ListInvoices returns invoices scoped by firm role.
 func ListInvoices(c *gin.Context) {
-	userID, _ := c.Get("user_id")
+	userID, _   := c.Get("user_id")
+	firmID, _   := c.Get("firm_id")
+	firmRole, _ := c.Get("firm_role")
 	status := c.Query("status")
 
-	query := `
+	firmIDStr, _   := firmID.(string)
+	firmRoleStr, _ := firmRole.(string)
+
+	const cols = `
 		SELECT
 			i.id, i.invoice_number, i.client_id, cl.full_name,
 			i.matter_id, m.title,
@@ -54,13 +60,25 @@ func ListInvoices(c *gin.Context) {
 			i.currency, i.status, i.due_date::text, i.notes, i.created_at
 		FROM invoices i
 		LEFT JOIN clients cl ON cl.id = i.client_id
-		LEFT JOIN matters m  ON m.id  = i.matter_id
-		WHERE i.user_id = $1`
+		LEFT JOIN matters m  ON m.id  = i.matter_id`
 
-	args := []interface{}{userID}
+	var query string
+	var args []interface{}
+
+	switch {
+	case firmIDStr == "" || firmRoleStr == "associate":
+		// Solo users and associates see only their own invoices
+		query = cols + ` WHERE i.user_id = $1`
+		args = []interface{}{userID}
+	default:
+		// Owner / senior_associate see all firm invoices
+		query = cols + ` WHERE i.firm_id = $1`
+		args = []interface{}{firmIDStr}
+	}
+
 	if status != "" {
-		query += ` AND i.status = $2`
 		args = append(args, status)
+		query += fmt.Sprintf(` AND i.status = $%d`, len(args))
 	}
 	query += ` ORDER BY i.created_at DESC`
 
@@ -153,6 +171,7 @@ func GetInvoice(c *gin.Context) {
 // CreateInvoice creates invoice + line items in a transaction
 func CreateInvoice(c *gin.Context) {
 	userID, _ := c.Get("user_id")
+	firmID, _  := c.Get("firm_id")
 	var req CreateInvoiceRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -173,12 +192,14 @@ func CreateInvoice(c *gin.Context) {
 	}
 	defer tx.Rollback()
 
+	firmIDStr, _ := firmID.(string)
+
 	var invoiceID string
 	err = tx.QueryRow(`
-		INSERT INTO invoices (user_id, client_id, matter_id, subtotal, total_amount, due_date, notes)
-		VALUES ($1, $2, $3, $4, $5, NULLIF($6,'')::date, $7)
+		INSERT INTO invoices (user_id, firm_id, client_id, matter_id, subtotal, total_amount, due_date, notes)
+		VALUES ($1, NULLIF($2,'')::uuid, $3, $4, $5, $6, NULLIF($7,'')::date, $8)
 		RETURNING id`,
-		userID, req.ClientID, nullStr(req.MatterID),
+		userID, firmIDStr, req.ClientID, nullStr(req.MatterID),
 		subtotal, total, req.DueDate, nullStr(req.Notes),
 	).Scan(&invoiceID)
 	if err != nil {

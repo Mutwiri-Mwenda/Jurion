@@ -5,10 +5,19 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/lsk/api/database"
+	"github.com/lsk/api/helpers"
 )
 
 func GetFinancials(c *gin.Context) {
 	userID := c.MustGet("user_id")
+	firmRole, _ := c.Get("firm_role")
+	firmRoleStr, _ := firmRole.(string)
+
+	if !helpers.CanViewFinancials(firmRoleStr) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: insufficient permissions to view financials"})
+		return
+	}
+
 	period := c.DefaultQuery("period", "month") // month, quarter, year, all
 
 	// Date filter

@@ -56,21 +56,61 @@ type MatterRow struct {
 
 func ListMatters(c *gin.Context) {
 	userID, _ := c.Get("user_id")
+	firmID, _  := c.Get("firm_id")
+	firmRole, _ := c.Get("firm_role")
 	status := c.Query("status")
 
-	query := `
-		SELECT m.id, m.user_id, m.client_id, cl.full_name,
-			m.title, m.description, m.case_number, m.court, m.court_station,
-			m.matter_type, m.status, m.priority,
-			m.filing_date::text, m.next_hearing::text,
-			m.opposing_party, m.opposing_counsel,
-			m.estimated_value::text, m.retainer_amount::text,
-			m.is_legal_aid, m.created_at
-		FROM matters m
-		LEFT JOIN clients cl ON cl.id = m.client_id
-		WHERE m.user_id = $1`
+	firmIDStr, _ := firmID.(string)
+	firmRoleStr, _ := firmRole.(string)
 
-	args := []interface{}{userID}
+	var query string
+	var args []interface{}
+
+	switch {
+	case firmIDStr == "":
+		// Solo user — existing behaviour
+		query = `
+			SELECT m.id, m.user_id, m.client_id, cl.full_name,
+				m.title, m.description, m.case_number, m.court, m.court_station,
+				m.matter_type, m.status, m.priority,
+				m.filing_date::text, m.next_hearing::text,
+				m.opposing_party, m.opposing_counsel,
+				m.estimated_value::text, m.retainer_amount::text,
+				m.is_legal_aid, m.created_at
+			FROM matters m
+			LEFT JOIN clients cl ON cl.id = m.client_id
+			WHERE m.user_id = $1`
+		args = []interface{}{userID}
+	case firmRoleStr == "associate":
+		// Associates see only their own or assigned matters
+		query = `
+			SELECT m.id, m.user_id, m.client_id, cl.full_name,
+				m.title, m.description, m.case_number, m.court, m.court_station,
+				m.matter_type, m.status, m.priority,
+				m.filing_date::text, m.next_hearing::text,
+				m.opposing_party, m.opposing_counsel,
+				m.estimated_value::text, m.retainer_amount::text,
+				m.is_legal_aid, m.created_at
+			FROM matters m
+			LEFT JOIN clients cl ON cl.id = m.client_id
+			WHERE m.firm_id = $1 AND (m.user_id = $2 OR m.assigned_to = $2)`
+		args = []interface{}{firmIDStr, userID}
+	default:
+		// Owner / senior_associate see all firm matters
+		query = `
+			SELECT m.id, m.user_id, m.client_id, cl.full_name,
+				m.title, m.description, m.case_number, m.court, m.court_station,
+				m.matter_type, m.status, m.priority,
+				m.filing_date::text, m.next_hearing::text,
+				m.opposing_party, m.opposing_counsel,
+				m.estimated_value::text, m.retainer_amount::text,
+				m.is_legal_aid, m.created_at
+			FROM matters m
+			LEFT JOIN clients cl ON cl.id = m.client_id
+			WHERE m.firm_id = $1`
+		args = []interface{}{firmIDStr}
+	}
+
 	if status != "" {
 		args = append(args, status)
 		query += fmt.Sprintf(` AND m.status = $%d`, len(args))
@@ -151,6 +191,7 @@ func GetMatter(c *gin.Context) {
 
 func CreateMatter(c *gin.Context) {
 	userID, _ := c.Get("user_id")
+	firmID, _  := c.Get("firm_id")
 	var req CreateMatterRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -166,20 +207,22 @@ func CreateMatter(c *gin.Context) {
 		priority = "normal"
 	}
 
+	firmIDStr, _ := firmID.(string)
+
 	var id string
 	err := database.DB.QueryRow(`
 		INSERT INTO matters (
-			user_id, client_id, title, description, case_number, court, court_station,
+			user_id, firm_id, client_id, title, description, case_number, court, court_station,
 			matter_type, status, priority, filing_date, next_hearing,
 			opposing_party, opposing_counsel, estimated_value, retainer_amount, is_legal_aid
 		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-			NULLIF($11,'')::date, NULLIF($12,'')::date,
-			$13, $14,
-			NULLIF($15::text,'')::numeric, NULLIF($16::text,'')::numeric,
-			$17
+			$1, NULLIF($2,'')::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+			NULLIF($12,'')::date, NULLIF($13,'')::date,
+			$14, $15,
+			NULLIF($16::text,'')::numeric, NULLIF($17::text,'')::numeric,
+			$18
 		) RETURNING id`,
-		userID, nullStr(req.ClientID), req.Title, nullStr(req.Description),
+		userID, firmIDStr, nullStr(req.ClientID), req.Title, nullStr(req.Description),
 		nullStr(req.CaseNumber), nullStr(req.Court), nullStr(req.CourtStation),
 		nullStr(req.MatterType), status, priority,
 		req.FilingDate, req.NextHearing,

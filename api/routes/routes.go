@@ -28,14 +28,17 @@ func Setup(r *gin.Engine) {
 		auth.POST("/register",       handlers.Register)
 		auth.GET("/google",          handlers.GoogleLogin)
 		auth.GET("/google/callback", handlers.GoogleCallback)
-		auth.POST("/login", handlers.Login)
-		auth.POST("/logout", middleware.AuthRequired(), handlers.Logout)
-		auth.GET("/me", middleware.AuthRequired(), handlers.Me)
+		auth.POST("/login",          handlers.Login)
+		auth.POST("/join",           handlers.JoinFirm)
+		auth.GET("/invite-info",     handlers.GetInviteInfo)
+		auth.POST("/logout",         middleware.AuthRequired(), handlers.Logout)
+		auth.GET("/me",              middleware.AuthRequired(), middleware.FirmContext(), handlers.Me)
 	}
 
 	// ── Research ─────────────────────────────────────────
 	research := r.Group("/research")
 	research.Use(middleware.AuthRequired())
+	research.Use(middleware.FirmContext())
 	research.Use(middleware.RateLimit(60, time.Minute))
 	{
 		research.POST("/search", middleware.Audit("search", "judgments"), handlers.Search)
@@ -43,6 +46,8 @@ func Setup(r *gin.Engine) {
 		research.GET("/judgments/:id", middleware.Audit("read", "judgments"), handlers.GetJudgment)
 		research.POST("/analyze", middleware.AIConfig(), handlers.AnalyzeCase)
 		research.POST("/legislation/search", handlers.SearchLegislation)
+		research.POST("/verify-citation",    handlers.VerifyCitation)
+		research.POST("/gazette/search",     handlers.SearchGazette)
 		research.GET("/sessions",               handlers.ListResearchSessions)
 		research.POST("/sessions",              handlers.SaveResearchSession)
 		research.GET("/sessions/:session_id",   handlers.GetResearchSession)
@@ -52,6 +57,7 @@ func Setup(r *gin.Engine) {
 	// ── Dashboard ────────────────────────────────────────
 	dashboard := r.Group("/dashboard")
 	dashboard.Use(middleware.AuthRequired())
+	dashboard.Use(middleware.FirmContext())
 	{
 		dashboard.GET("/stats", handlers.GetDashboardStats)
 	}
@@ -59,6 +65,7 @@ func Setup(r *gin.Engine) {
 	// ── Clients ──────────────────────────────────────────
 	clients := r.Group("/clients")
 	clients.Use(middleware.AuthRequired())
+	clients.Use(middleware.FirmContext())
 	clients.Use(middleware.RateLimit(60, time.Minute))
 	{
 		clients.GET("",      handlers.ListClients)
@@ -71,6 +78,7 @@ func Setup(r *gin.Engine) {
 	// ── Matters ──────────────────────────────────────────
 	matters := r.Group("/matters")
 	matters.Use(middleware.AuthRequired())
+	matters.Use(middleware.FirmContext())
 	matters.Use(middleware.RateLimit(60, time.Minute))
 	{
 		matters.GET("",      handlers.ListMatters)
@@ -86,6 +94,7 @@ func Setup(r *gin.Engine) {
 	// ── Invoices ─────────────────────────────────────────
 	invoices := r.Group("/invoices")
 	invoices.Use(middleware.AuthRequired())
+	invoices.Use(middleware.FirmContext())
 	invoices.Use(middleware.RateLimit(60, time.Minute))
 	{
 		invoices.GET("",          handlers.ListInvoices)
@@ -96,23 +105,40 @@ func Setup(r *gin.Engine) {
 		invoices.DELETE("/:id", handlers.DeleteInvoice)
 	}
 
-	// ── Client Portal ───────────────────────────────────────
-	r.POST("/portal/login", handlers.PortalLogin)
+	// ── Client Portal (public) ──────────────────────────────────
+	r.POST("/portal/login",      handlers.PortalLogin)
+	r.GET("/portal/invite-info", handlers.GetPortalInviteInfo)
+	r.POST("/portal/activate",   handlers.PortalActivate)
+
+	// Client-authenticated portal routes
 	portal := r.Group("/portal")
 	portal.Use(handlers.PortalAuthRequired())
 	{
-		portal.GET("/me",        handlers.PortalMe)
-		portal.GET("/matters",   handlers.PortalMatters)
-		portal.GET("/invoices",  handlers.PortalInvoices)
-		portal.GET("/documents", handlers.PortalDocuments)
-		portal.GET("/events",    handlers.PortalEvents)
-		portal.GET("/messages",  handlers.PortalMessages)
-		portal.POST("/messages", handlers.PortalSendMessage)
+		portal.GET("/me",                     handlers.PortalMe)
+		portal.GET("/matters",                handlers.PortalMatters)
+		portal.GET("/invoices",               handlers.PortalInvoices)
+		portal.GET("/documents",              handlers.PortalDocuments)
+		portal.GET("/documents/:id/download", handlers.PortalDownloadDocument)
+		portal.POST("/documents",             handlers.PortalUploadDocument)
+		portal.GET("/events",                 handlers.PortalEvents)
+		portal.GET("/messages",               handlers.PortalMessages)
+		portal.POST("/messages",              handlers.PortalSendMessage)
 	}
 
-	// Advocate ↔ client messaging
+	// Firm-side portal management (advocate-authenticated)
+	portalMgmt := r.Group("/portal/management")
+	portalMgmt.Use(middleware.AuthRequired())
+	portalMgmt.Use(middleware.FirmContext())
+	{
+		portalMgmt.GET("",                       handlers.ListPortalManagement)
+		portalMgmt.GET("/documents",              handlers.ListClientUploads)
+		portalMgmt.GET("/documents/:id/download", handlers.PortalDownloadClientDoc)
+	}
+
+	// Advocate ↔ client messaging + invite
 	clientMsg := r.Group("/clients")
 	clientMsg.Use(middleware.AuthRequired())
+	clientMsg.Use(middleware.FirmContext())
 	{
 		clientMsg.POST("/:id/invite",   handlers.PortalInvite)
 		clientMsg.GET("/:id/messages",  handlers.AdvocateGetMessages)
@@ -122,6 +148,7 @@ func Setup(r *gin.Engine) {
 	// ── Documents ───────────────────────────────────────────
 	docs := r.Group("/documents")
 	docs.Use(middleware.AuthRequired())
+	docs.Use(middleware.FirmContext())
 	{
 		docs.GET("",          handlers.ListDocuments)
 		docs.POST("/upload",  handlers.UploadDocument)
@@ -129,18 +156,45 @@ func Setup(r *gin.Engine) {
 		docs.DELETE("/:id",   handlers.DeleteDocument)
 	}
 
+	// ── Firm Knowledge Base ───────────────────────────────────
+	knowledge := r.Group("/knowledge")
+	knowledge.Use(middleware.AuthRequired())
+	knowledge.Use(middleware.FirmContext())
+	knowledge.Use(middleware.AIConfig())
+	{
+		knowledge.POST("/search",       handlers.SearchKnowledge)
+		knowledge.POST("/chat",         handlers.KnowledgeChat)
+		knowledge.POST("/:id/reindex",  handlers.ReindexDocument)
+	}
+
 	// ── Drafting ─────────────────────────────────────────────
 	drafting := r.Group("/drafting")
 	drafting.Use(middleware.AuthRequired())
+	drafting.Use(middleware.AIConfig())
 	{
-		drafting.GET("/templates",  handlers.ListDocumentTemplates)
-		drafting.POST("/draft",     middleware.AIConfig(), handlers.DraftDocument)
+		drafting.GET("/templates",        handlers.ListDocumentTemplates)
+		drafting.POST("/draft",           handlers.DraftDocument)
+		drafting.POST("/explain",         handlers.ExplainClause)
+		drafting.POST("/suggest-clauses", handlers.SuggestClauses)
 	}
 
 	// ── Financials ──────────────────────────────────────────
 	financials := r.Group("/financials")
 	financials.Use(middleware.AuthRequired())
+	financials.Use(middleware.FirmContext())
 	{ financials.GET("", handlers.GetFinancials) }
+
+	// ── Team management (owner only) ──────────────────────
+	team := r.Group("/team")
+	team.Use(middleware.AuthRequired())
+	team.Use(middleware.FirmContext())
+	team.Use(middleware.FirmOwnerOnly())
+	{
+		team.GET("",          handlers.ListTeamMembers)
+		team.POST("/invite",  handlers.InviteTeamMember)
+		team.PUT("/:id/role", handlers.UpdateMemberRole)
+		team.DELETE("/:id",   handlers.RemoveMemberFromFirm)
+	}
 
 	// ── Notes ───────────────────────────────────────────────
 	notes := r.Group("/notes")
@@ -190,6 +244,25 @@ func Setup(r *gin.Engine) {
 		billing.POST("/initialize",  handlers.InitializePayment)
 		billing.POST("/cancel",      handlers.CancelSubscription)
 	}
+	// ── Intake Forms ─────────────────────────────────────
+	// Public (no auth) — clients fill forms via share link
+	r.GET("/intake/public/:slug",  handlers.GetPublicIntakeForm)
+	r.POST("/intake/public/:slug", handlers.SubmitIntakeForm)
+
+	// Protected — advocates manage forms and view submissions
+	intake := r.Group("/intake")
+	intake.Use(middleware.AuthRequired())
+	intake.Use(middleware.FirmContext())
+	{
+		intake.POST("/forms",                    handlers.CreateIntakeForm)
+		intake.GET("/forms",                     handlers.ListIntakeForms)
+		intake.GET("/forms/:id",                 handlers.GetIntakeForm)
+		intake.DELETE("/forms/:id",              handlers.DeleteIntakeForm)
+		intake.GET("/submissions",               handlers.ListIntakeSubmissions)
+		intake.GET("/submissions/:id",           handlers.GetIntakeSubmission)
+		intake.POST("/submissions/:id/convert",  handlers.ConvertSubmissionToClient)
+	}
+
 	// ── Tabular Review ───────────────────────────────────
         tr := r.Group("/tabular-reviews")
         tr.Use(middleware.AuthRequired())

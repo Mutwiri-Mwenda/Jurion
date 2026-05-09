@@ -3,18 +3,110 @@ package handlers
 import (
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
+
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/lsk/api/database"
+	"github.com/lsk/api/helpers"
 )
 
 const UPLOAD_DIR = "../uploads"
 
 func init() {
 	os.MkdirAll(UPLOAD_DIR, 0755)
+}
+
+// extractTextFromFile extracts plain text from a file for embedding.
+// Reuses the same approach as tabular_review.go.
+func extractTextFromFile(filePath, mimeType string) string {
+	ext := strings.ToLower(filepath.Ext(filePath))
+	switch ext {
+	case ".pdf":
+		out, err := exec.Command("pdftotext", "-layout", filePath, "-").Output()
+		if err == nil {
+			return strings.TrimSpace(string(out))
+		}
+	case ".txt", ".md":
+		b, err := os.ReadFile(filePath)
+		if err == nil {
+			return strings.TrimSpace(string(b))
+		}
+	case ".docx":
+		script := `
+import sys
+try:
+    import docx
+    doc = docx.Document(sys.argv[1])
+    print('\n'.join(p.text for p in doc.paragraphs))
+except Exception as e:
+    print('', end='')
+`
+		out, err := exec.Command("python3", "-c", script, filePath).Output()
+		if err == nil {
+			return strings.TrimSpace(string(out))
+		}
+	}
+	return ""
+}
+
+// chunkText splits text into overlapping chunks of ~800 chars each.
+func chunkText(text string, chunkSize, overlap int) []string {
+	if len(text) == 0 {
+		return nil
+	}
+	var chunks []string
+	start := 0
+	for start < len(text) {
+		end := start + chunkSize
+		if end > len(text) {
+			end = len(text)
+		}
+		chunks = append(chunks, text[start:end])
+		if end == len(text) {
+			break
+		}
+		start += chunkSize - overlap
+	}
+	return chunks
+}
+
+// indexDocumentInBackground extracts text from the uploaded file, chunks it,
+// embeds each chunk, and stores in document_chunks for knowledge base search.
+func indexDocumentInBackground(docID, filePath, mimeType, userID, firmID string) {
+	text := extractTextFromFile(filePath, mimeType)
+	if text == "" {
+		return
+	}
+
+	chunks := chunkText(text, 800, 100)
+
+	// Delete any existing chunks for this document (re-index safe)
+	database.DB.Exec(`DELETE FROM document_chunks WHERE document_id = $1`, docID)
+
+	for i, chunk := range chunks {
+		emb, err := helpers.GetEmbedding(chunk)
+		if err != nil {
+			log.Printf("embedding chunk %d for doc %s: %v", i, docID, err)
+			continue
+		}
+		embStr := embeddingToString(emb)
+		var fID interface{}
+		if firmID != "" {
+			fID = firmID
+		}
+		database.DB.Exec(`
+			INSERT INTO document_chunks (document_id, user_id, firm_id, chunk_index, chunk_text, embedding)
+			VALUES ($1, $2, $3, $4, $5, $6::vector)`,
+			docID, userID, fID, i, chunk, embStr,
+		)
+	}
+	log.Printf("indexed %d chunks for document %s", len(chunks), docID)
 }
 
 func ListDocuments(c *gin.Context) {
@@ -105,6 +197,14 @@ func UploadDocument(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save document"})
 		return
 	}
+
+	// Resolve firm_id for knowledge base scoping
+	firmID, _ := c.Get("firm_id")
+	firmIDStr, _ := firmID.(string)
+	userIDStr := fmt.Sprintf("%v", userID)
+
+	// Index in background — non-blocking
+	go indexDocumentInBackground(id, path, mimeType, userIDStr, firmIDStr)
 
 	c.JSON(http.StatusOK, gin.H{"id": id, "filename": filename, "original_name": header.Filename})
 }

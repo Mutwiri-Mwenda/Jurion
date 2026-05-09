@@ -121,6 +121,101 @@ Follow Court of Appeal Rules 2022 format.`,
 	},
 }
 
+// ExplainClause explains a legal clause in plain English
+func ExplainClause(c *gin.Context) {
+	var req struct {
+		Clause   string `json:"clause"    binding:"required,min=10"`
+		Context  string `json:"context"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	model := c.GetString("ai_model")
+	if model == "" {
+		model = "gpt-4o-mini"
+	}
+	maxTokens := c.GetInt("ai_max_tokens")
+	if maxTokens == 0 {
+		maxTokens = 1500
+	}
+
+	systemPrompt := `You are a Kenyan legal expert helping advocates understand contract clauses.
+Explain the following clause in plain English. Cover:
+1. What it means in simple terms
+2. The key obligations it creates for each party
+3. Any risks or red flags to watch for
+4. Whether it is standard practice in Kenya or unusual
+Keep your explanation concise and practical — the reader is a Kenyan advocate, not a layperson.`
+
+	userMsg := "Clause to explain:\n\n" + req.Clause
+	if req.Context != "" {
+		userMsg += "\n\nDocument context: " + req.Context
+	}
+
+	explanation, _, err := helpers.GetChatCompletion(systemPrompt, []helpers.ChatMessage{}, userMsg, model, maxTokens)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to explain clause"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"explanation": explanation})
+}
+
+// SuggestClauses suggests relevant clauses for a given document type and context
+func SuggestClauses(c *gin.Context) {
+	var req struct {
+		DocumentType string `json:"document_type" binding:"required"`
+		Context      string `json:"context"`
+		Purpose      string `json:"purpose"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	model := c.GetString("ai_model")
+	if model == "" {
+		model = "gpt-4o-mini"
+	}
+	maxTokens := c.GetInt("ai_max_tokens")
+	if maxTokens == 0 {
+		maxTokens = 2000
+	}
+
+	systemPrompt := `You are a Kenyan contract drafting expert. Suggest specific clauses a lawyer should include in the described document.
+
+For each suggested clause:
+1. Give the clause a short title
+2. Provide the actual clause text (ready to use, in formal legal language)
+3. Briefly explain why it is important in Kenya
+
+Format each clause as:
+## [Clause Title]
+[Clause text]
+*Why include:* [brief reason]*
+
+Reference Kenyan law (Employment Act, Companies Act, Land Act, etc.) where relevant.
+Suggest 4-6 clauses.`
+
+	userMsg := fmt.Sprintf("Document type: %s", req.DocumentType)
+	if req.Context != "" {
+		userMsg += "\nContext: " + req.Context
+	}
+	if req.Purpose != "" {
+		userMsg += "\nPurpose: " + req.Purpose
+	}
+
+	suggestions, _, err := helpers.GetChatCompletion(systemPrompt, []helpers.ChatMessage{}, userMsg, model, maxTokens)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate suggestions"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"suggestions": suggestions})
+}
+
 func ListDocumentTemplates(c *gin.Context) {
 	type Template struct {
 		ID     string   `json:"id"`

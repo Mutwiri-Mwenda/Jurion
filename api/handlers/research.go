@@ -501,6 +501,241 @@ func SearchLegislation(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"results": results, "count": len(results)})
 }
 
+// normaliseWhitespace collapses all whitespace variants (including U+00A0 non-breaking spaces
+// used in Kenya Law titles) into a single regular space.
+func normaliseWhitespace(s string) string {
+	// Replace non-breaking space (U+00A0) with regular space, then collapse runs
+	s = strings.ReplaceAll(s, " ", " ")
+	// Collapse multiple spaces
+	for strings.Contains(s, "  ") {
+		s = strings.ReplaceAll(s, "  ", " ")
+	}
+	return strings.TrimSpace(s)
+}
+
+// VerifyCitation checks if a citation string matches a judgment in the database.
+// Kenya Law titles use non-breaking spaces (U+00A0) between citation parts, so we
+// normalise whitespace on both sides before comparing.
+func VerifyCitation(c *gin.Context) {
+	var req struct {
+		Citation string `json:"citation" binding:"required,min=3"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	citation := normaliseWhitespace(req.Citation)
+
+	scanRow := func(rows interface {
+		Scan(dest ...interface{}) error
+	}) JudgmentResult {
+		var j JudgmentResult
+		rows.Scan(&j.ID, &j.URL, &j.CourtCode, &j.Title, &j.Citation, &j.Date, &j.Summary)
+		j.Title = normaliseWhitespace(j.Title)
+		return j
+	}
+
+	// 1. Exact match: normalise the stored title's whitespace, then compare
+	var j JudgmentResult
+	err := database.DB.QueryRow(`
+		SELECT id::text, url, court_code, title,
+		       COALESCE(citation,''), COALESCE(date::text,''), COALESCE(summary,'')
+		FROM judgments
+		WHERE LOWER(regexp_replace(title, E'[\\s ]+', ' ', 'g')) = LOWER($1)
+		LIMIT 1`, citation,
+	).Scan(&j.ID, &j.URL, &j.CourtCode, &j.Title, &j.Citation, &j.Date, &j.Summary)
+
+	if err == nil {
+		j.Title = normaliseWhitespace(j.Title)
+		c.JSON(http.StatusOK, gin.H{"verified": true, "case": j})
+		return
+	}
+
+	// 2. Partial match: normalise stored title, then ILIKE
+	rows, err := database.DB.Query(`
+		SELECT id::text, url, court_code, title,
+		       COALESCE(citation,''), COALESCE(date::text,''), COALESCE(summary,'')
+		FROM judgments
+		WHERE LOWER(regexp_replace(title, E'[\\s ]+', ' ', 'g')) ILIKE $1
+		LIMIT 8`, "%"+strings.ToLower(citation)+"%",
+	)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Search failed"})
+		return
+	}
+	defer rows.Close()
+
+	var candidates []JudgmentResult
+	for rows.Next() {
+		j := scanRow(rows)
+		candidates = append(candidates, j)
+	}
+	rows.Close()
+
+	if len(candidates) > 0 {
+		// If only one candidate, treat it as verified
+		if len(candidates) == 1 {
+			c.JSON(http.StatusOK, gin.H{"verified": true, "case": candidates[0]})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"verified":   false,
+			"candidates": candidates,
+			"message":    fmt.Sprintf("%d similar cases found", len(candidates)),
+		})
+		return
+	}
+
+	// 3. Multi-term fallback: split on spaces and require all terms to appear in title
+	terms := strings.Fields(citation)
+	// Keep only meaningful terms (>= 3 chars, skip common words)
+	skip := map[string]bool{"the": true, "and": true, "for": true, "v": true, "vs": true, "of": true, "in": true}
+	var meaningful []string
+	for _, t := range terms {
+		if len(t) >= 3 && !skip[strings.ToLower(t)] {
+			meaningful = append(meaningful, t)
+		}
+	}
+
+	if len(meaningful) == 0 {
+		c.JSON(http.StatusOK, gin.H{
+			"verified":   false,
+			"candidates": []JudgmentResult{},
+			"message":    "Citation not found in the database",
+		})
+		return
+	}
+
+	// Build AND-ILIKE query: each term must appear somewhere in the title
+	whereClause := ""
+	args := []interface{}{}
+	for i, term := range meaningful {
+		if i > 0 {
+			whereClause += " AND "
+		}
+		whereClause += fmt.Sprintf("title ILIKE $%d", i+1)
+		args = append(args, "%"+term+"%")
+	}
+	args = append(args, 8)
+
+	multiRows, err := database.DB.Query(
+		fmt.Sprintf(`SELECT id::text, url, court_code, title,
+			COALESCE(citation,''), COALESCE(date::text,''), COALESCE(summary,'')
+			FROM judgments WHERE %s LIMIT $%d`, whereClause, len(args)),
+		args...,
+	)
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{
+			"verified":   false,
+			"candidates": []JudgmentResult{},
+			"message":    "Citation not found in the database",
+		})
+		return
+	}
+	defer multiRows.Close()
+
+	var multiCandidates []JudgmentResult
+	for multiRows.Next() {
+		j := scanRow(multiRows)
+		multiCandidates = append(multiCandidates, j)
+	}
+
+	if len(multiCandidates) == 0 {
+		c.JSON(http.StatusOK, gin.H{
+			"verified":   false,
+			"candidates": []JudgmentResult{},
+			"message":    "Citation not found in the Kenyan judgments database",
+		})
+		return
+	}
+
+	if len(multiCandidates) == 1 {
+		c.JSON(http.StatusOK, gin.H{"verified": true, "case": multiCandidates[0]})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"verified":   false,
+		"candidates": multiCandidates,
+		"message":    fmt.Sprintf("%d possible matches found", len(multiCandidates)),
+	})
+}
+
+// SearchGazette performs semantic search over Kenya Gazette notices.
+func SearchGazette(c *gin.Context) {
+	var req struct {
+		Query string `json:"query" binding:"required,min=3"`
+		Limit int    `json:"limit"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	limit := req.Limit
+	if limit <= 0 || limit > 20 {
+		limit = 10
+	}
+
+	// Check if there is any gazette data yet
+	var count int
+	database.DB.QueryRow(`SELECT COUNT(*) FROM gazette_notices`).Scan(&count)
+	if count == 0 {
+		c.JSON(http.StatusOK, gin.H{
+			"results": []interface{}{},
+			"count":   0,
+			"message": "Gazette data is being loaded. Check back soon.",
+		})
+		return
+	}
+
+	embedding, err := helpers.GetEmbedding(req.Query)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process query"})
+		return
+	}
+	embStr := embeddingToString(embedding)
+
+	rows, err := database.DB.Query(`
+		SELECT DISTINCT ON (gn.id)
+			gn.id::text, gn.title, COALESCE(gn.notice_number,''),
+			COALESCE(gn.gazette_type,''), COALESCE(gn.published_date::text,''),
+			COALESCE(gn.url,''), gc.chunk_text,
+			1 - (gc.embedding <=> $1::vector) AS similarity
+		FROM gazette_chunks gc
+		JOIN gazette_notices gn ON gn.id = gc.notice_id
+		WHERE 1 - (gc.embedding <=> $1::vector) > 0.3
+		ORDER BY gn.id, similarity DESC
+		LIMIT $2`, embStr, limit,
+	)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Search failed"})
+		return
+	}
+	defer rows.Close()
+
+	type GazetteResult struct {
+		ID           string  `json:"id"`
+		Title        string  `json:"title"`
+		NoticeNumber string  `json:"notice_number"`
+		GazetteType  string  `json:"gazette_type"`
+		Date         string  `json:"date"`
+		URL          string  `json:"url"`
+		Excerpt      string  `json:"excerpt"`
+		Similarity   float64 `json:"similarity"`
+	}
+	var results []GazetteResult
+	for rows.Next() {
+		var r GazetteResult
+		rows.Scan(&r.ID, &r.Title, &r.NoticeNumber, &r.GazetteType, &r.Date, &r.URL, &r.Excerpt, &r.Similarity)
+		results = append(results, r)
+	}
+	if results == nil {
+		results = []GazetteResult{}
+	}
+	c.JSON(http.StatusOK, gin.H{"results": results, "count": len(results)})
+}
+
 func GetJudgmentChunks(c *gin.Context) {
 	id := c.Param("id")
 	rows, err := database.DB.Query(`
